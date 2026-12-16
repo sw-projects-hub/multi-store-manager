@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="bg">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Multi-Store Manager</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="batch.css">
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h11A1.5 1.5 0 0 1 17 4.5V6H3V4.5Zm0 3h14v8a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5v-8Zm4.5 2a.75.75 0 0 0 0 1.5h5a.75.75 0 0 0 0-1.5h-5Z"/></svg>
+      <span>Multi-Store Manager</span>
+    </div>
+    <span class="env">Локален режим</span>
+  </div>
+
+  <div class="shell">
+    <aside class="sidenav" id="sidenav"></aside>
+
+    <main>
+      <section id="page-home" class="page" hidden></section>
+
+      <section id="page-products" class="page" hidden>
+        <div class="page-header">
+          <h1>Продукти</h1>
+          <div class="page-actions">
+            <button id="btnExport" class="btn">Експорт CSV</button>
+            <button id="btnReload" class="btn">Обнови</button>
+            <button id="btnNew" class="btn primary">Добави продукт</button>
+          </div>
+        </div>
+
+        <div id="scopeBar" class="scopebar" hidden></div>
+        <div id="storeErrors"></div>
+        <div id="stats" class="stats"></div>
+
+        <div class="card flush">
+          <div id="filterTabs" class="ftabs"></div>
+          <div class="card-toolbar">
+            <div class="searchbox">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12.323 13.383a5.5 5.5 0 1 1 1.06-1.06l2.897 2.897a.75.75 0 1 1-1.06 1.06l-2.897-2.897ZM13 9a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"/></svg>
+              <input id="search" type="search" placeholder="Търси по заглавие, SKU или баркод">
+            </div>
+            <div class="menuwrap"><button class="btn" id="advBtn" type="button">Филтри <span id="advCount" class="cnt" hidden></span></button><div id="advPanel" class="menu advpanel" hidden></div></div>
+            <div class="sortwrap"><button class="btn" id="sortBtn">Сортирай</button><div id="sortMenu" class="menu" hidden></div></div>
+            <div id="storeFilter" class="chips"></div>
+            <label class="selwrap">Продажби <select id="salesPeriod"><option value="0">Изключени</option><option value="1">1 месец</option><option value="3">3 месеца</option><option value="6">6 месеца</option><option value="12">12 месеца</option></select></label>
+            <span class="spacer"></span>
+            <div class="menuwrap"><button class="btn" id="viewsBtn" type="button">Изгледи ▾</button><div id="viewsMenu" class="menu wide" hidden></div></div>
+            <div class="menuwrap"><button class="btn" id="colsBtn" type="button">Колони ▾</button><div id="colsMenu" class="menu wide" hidden></div></div>
+          </div>
+          <div id="advChips" class="advchips" hidden></div>
+          <div class="selbar">
+            <span id="selInfo">Избери продукти от таблицата</span>
+            <span class="spacer"></span>
+            <button id="btnPrice" class="btn sm" disabled>Цени и промоции</button>
+            <button id="btnEdit" class="btn sm" disabled>Редакция</button>
+            <div class="menuwrap"><button id="statusBtn" class="btn sm" type="button" disabled>Статус ▾</button>
+              <div id="statusMenu" class="menu wide" hidden><button type="button" class="menu-item" data-status="ACTIVE"><span class="dot ACTIVE"></span>Активен</button><button type="button" class="menu-item" data-status="DRAFT"><span class="dot DRAFT"></span>Чернова</button><button type="button" class="menu-item" data-status="ARCHIVED"><span class="dot ARCHIVED"></span>Архивиран</button></div></div>
+            <button id="btnInv" class="btn sm" disabled>Наличности</button>
+            <button id="btnTags" class="btn sm" disabled>Тагове</button>
+            <button id="btnRmColl" class="btn sm" hidden disabled>Махни от колекцията</button>
+            <button id="btnDelete" class="btn sm danger" disabled>Изтрий от магазини</button>
+            <button id="btnClear" class="btn sm" hidden>Изчисти избора</button>
+          </div>
+          <div class="tablewrap"><table id="table"></table></div>
+          <div id="emptyState" class="empty" hidden></div>
+          <div id="pager" class="pager" hidden></div>
+          <p id="loading" class="loading"><span class="spinner"></span><span id="loadingText">Зареждане…</span></p>
+        </div>
+      </section>
+
+      <section id="page-product-new" class="page" hidden></section>
+      <section id="page-batch" class="page" hidden></section>
+      <section id="page-campaigns" class="page" hidden></section>
+      <section id="page-discounts" class="page" hidden></section>
+      <section id="page-stores" class="page" hidden></section>
+      <section id="page-settings" class="page" hidden></section>
+    </main>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="toast" hidden></div>
+  <script src="logs.js"></script>
+  <script src="app.js"></script>
+  <script src="pricing.js"></script>
+  <script src="products2.js"></script>
+  <script src="product-new.js"></script>
+  <script src="product-new2.js"></script>
+  <script src="product-new3.js"></script>
+  <script src="jobs.js"></script>
+  <script src="ai.js"></script>
+  <script src="bulk.js"></script>
+  <script src="imgedit.js"></script>
+  <script src="batch.js"></script>
+  <script src="batch-overlay.js"></script>
+  <script src="batch-editor.js"></script>
+  <script src="campaigns.js"></script>
+  <script src="discounts.js"></script>
+  <script src="stores.js"></script>
+  <script src="nav.js"></script>
+</body>
+</html>

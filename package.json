@@ -1,0 +1,13 @@
+{
+  "name": "multi-store-manager",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Локално приложение за управление на продукти в много Shopify магазини",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
