@@ -10,7 +10,15 @@ const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = path.join(ROOT, 'data');
 const STORES_FILE = path.join(DATA_DIR, 'stores.json');
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = '127.0.0.1'; // само локално, не е достъпен от мрежата
+// Locally: loopback only. On Render (RENDER=true) listen on all interfaces so the platform can route to it.
+const ON_RENDER = process.env.RENDER === 'true';
+const HOST = process.env.HOST || (ON_RENDER ? '0.0.0.0' : '127.0.0.1');
+// Public hostname(s) allowed in the Host header besides localhost (Render sets RENDER_EXTERNAL_HOSTNAME).
+const PUBLIC_HOSTS = [process.env.RENDER_EXTERNAL_HOSTNAME, ...(process.env.PUBLIC_HOSTS || '').split(',')]
+  .map((h) => (h || '').trim().toLowerCase()).filter(Boolean);
+// Login (HTTP Basic). Required whenever the app is reachable from the network.
+const APP_PASSWORD = process.env.APP_PASSWORD || '';
+const NEEDS_LOGIN = HOST !== '127.0.0.1' && HOST !== 'localhost';
 let API_VERSION = process.env.SHOPIFY_API_VERSION || '2026-07';
 
 // ---------- помощни ----------
@@ -1640,14 +1648,34 @@ async function handleApi(req, res, url) {
   throw new HttpError(404, 'Непознат адрес');
 }
 
+// Returns true when the request carries the right password; otherwise answers 401/503 itself.
+function checkLogin(req, res) {
+  if (!APP_PASSWORD) {
+    res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Приложението е онлайн, но няма парола. Задай APP_PASSWORD в Render → Environment.');
+    return false;
+  }
+  const m = /^Basic\s+(.+)$/i.exec(req.headers.authorization || '');
+  const given = m ? Buffer.from(m[1], 'base64').toString('utf8').split(':').slice(1).join(':') : '';
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(APP_PASSWORD).digest();
+  if (m && crypto.timingSafeEqual(a, b)) return true;
+  res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Multi-Store Manager", charset="UTF-8"', 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Нужна е парола.');
+  return false;
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     // защита срещу DNS rebinding / чужди сайтове
     const host = (req.headers.host || '').toLowerCase();
-    if (host !== `localhost:${PORT}` && host !== `127.0.0.1:${PORT}`) throw new HttpError(403, 'Забранен хост');
+    const isPublic = PUBLIC_HOSTS.includes(host);
+    if (host !== `localhost:${PORT}` && host !== `127.0.0.1:${PORT}` && !isPublic) throw new HttpError(403, 'Забранен хост');
+    if (NEEDS_LOGIN && !checkLogin(req, res)) return;
     if (req.method !== 'GET') {
       const origin = req.headers.origin;
-      if (origin && origin !== `http://${req.headers.host}`) throw new HttpError(403, 'Забранен произход');
+      const scheme = isPublic ? 'https' : 'http';
+      if (origin && origin !== `${scheme}://${req.headers.host}`) throw new HttpError(403, 'Забранен произход');
     }
     const url = new URL(req.url, `http://${req.headers.host}`);
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
@@ -1664,5 +1692,5 @@ server.listen(PORT, HOST, () => {
   logEvent('info', 'system', `Сървърът стартира (порт ${PORT}, Shopify API ${API_VERSION})`);
   pruneLogs(); setInterval(pruneLogs, 6 * 3600_000);
   setInterval(schedulerTick, 30_000);
-  console.log(`\n  Multi-Store Manager работи на http://localhost:${PORT}\n  (Shopify API ${API_VERSION}, само локален достъп)\n`);
+  console.log(`\n  Multi-Store Manager работи на http://localhost:${PORT}\n  (Shopify API ${API_VERSION}, ${NEEDS_LOGIN ? 'с парола' : 'само локален достъп'})\n`);
 });
