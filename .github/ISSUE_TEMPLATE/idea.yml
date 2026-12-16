@@ -1,0 +1,43 @@
+name: Идея за подобрение
+description: Предложи подобрение или нова функция
+title: "[Идея] "
+labels: ["idea", "needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какъв проблем решава?
+      description: Какво не работи добре или липсва днес.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предложение
+      description: Как да изглежда решението. Може и груба скица.
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Приоритет според теб
+      options:
+        - Нисък
+        - Среден
+        - Висок
+        - Спешно (нещо е счупено)
+    validations:
+      required: true
+  - type: dropdown
+    id: willing
+    attributes:
+      label: Готов ли си да го направиш сам?
+      options:
+        - Да, ще пусна PR
+        - Мога да помогна
+        - Не, само идея
+  - type: textarea
+    id: notes
+    attributes:
+      label: Допълнително
+      description: Линкове, скрийншоти, примери.

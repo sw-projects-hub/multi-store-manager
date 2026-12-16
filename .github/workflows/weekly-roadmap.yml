@@ -1,0 +1,33 @@
+# Веднъж седмично оркестраторът подрежда идеите и предлага обновен ROADMAP.md като PR.
+name: Weekly roadmap
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"   # понеделник 08:17/09:17 българско време
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: read
+  id-token: write
+
+jobs:
+  roadmap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anthropics/claude-code-action@v1
+        with:
+          # Едното от двете е достатъчно: org secret ANTHROPIC_API_KEY (от console.anthropic.com, без терминал)
+          # или CLAUDE_CODE_OAUTH_TOKEN (от `claude setup-token`).
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Обнови ROADMAP.md според отворените Issues с етикети triaged и idea
+            (gh issue list --label triaged --state open --limit 200) и затворените за последните 7 дни.
+            Подреди по priority и effort. Не пипай нищо друго освен ROADMAP.md.
+            Отвори PR с заглавие "chore(roadmap): седмично обновяване" и кратко резюме на български.
+          claude_args: |
+            --max-turns 20
+            --allowedTools "Bash(gh issue:*),Bash(gh pr:*),Bash(git:*),Read,Edit,Write"

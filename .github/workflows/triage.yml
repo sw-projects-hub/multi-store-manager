@@ -1,0 +1,44 @@
+# Оркестратор: всяка нова идея се анализира автоматично,
+# сверява се с CLAUDE.md и ROADMAP.md, проверява се за дубликати и се разделя на задачи.
+name: Triage ideas
+
+on:
+  issues:
+    types: [opened]   # само opened, за да не се зацикли при добавяне на етикети
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+jobs:
+  triage:
+    # Само идеи от собственик, членове и колаборатори (репото може да е публично).
+    if: >-
+      contains(github.event.issue.labels.*.name, 'idea') && contains(github.event.issue.labels.*.name, 'needs-triage') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: anthropics/claude-code-action@v1
+        with:
+          # Едното от двете е достатъчно: org secret ANTHROPIC_API_KEY (от console.anthropic.com, без терминал)
+          # или CLAUDE_CODE_OAUTH_TOKEN (от `claude setup-token`).
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Ти си оркестраторът на проекта. Нова идея: Issue #${{ github.event.issue.number }} в ${{ github.repository }}.
+            1. Прочети CLAUDE.md и ROADMAP.md.
+            2. Прочети Issue-то: gh issue view ${{ github.event.issue.number }}
+            3. Провери за дубликати: gh issue list --label idea --state all --limit 100
+               Ако е дубликат, коментирай с линк към оригинала, сложи етикет duplicate и затвори.
+            4. Ако идеята пипа забранена зона от CLAUDE.md, сложи етикет needs-owner-approval и не разделяй на задачи.
+            5. Иначе оцени: стойност (1-5), усилие (S/M/L), риск. Сложи етикети effort:S|M|L и priority:low|medium|high.
+            6. Ако усилието е M или L, разбий я на 2-6 конкретни подзадачи като checklist в коментар.
+            7. Махни етикета needs-triage и сложи triaged.
+            Пиши коментара на български, кратко и конкретно. Не пиши код и не отваряй PR.
+          claude_args: |
+            --max-turns 15
+            --allowedTools "Bash(gh issue:*),Bash(gh label:*),Read,Glob,Grep"
