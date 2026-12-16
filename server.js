@@ -1435,10 +1435,48 @@ async function serveStatic(req, res, pathname) {
 }
 
 const clientLogWindow = { at: 0, n: 0 };
+// ---------- shared key/value store for batches ("зареждания") ----------
+// One JSON file per key in data/kv, so batches live on the server (Render disk) and are shared by all users.
+const KV_DIR = path.join(DATA_DIR, 'kv');
+const kvFile = (k) => path.join(KV_DIR, encodeURIComponent(k) + '.json');
+const validKey = (k) => typeof k === 'string' && k.length > 0 && k.length <= 300;
+async function kvGet(k) {
+  try { return JSON.parse(await fs.readFile(kvFile(k), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+}
+async function kvSet(k, v) {
+  await fs.mkdir(KV_DIR, { recursive: true });
+  const f = kvFile(k), tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(v), { mode: 0o600 });
+  await fs.rename(tmp, f); // atomic replace: a crash never leaves a half-written batch
+}
+async function kvDel(k) { await fs.rm(kvFile(k), { force: true }); }
+async function kvKeys(prefix = '') {
+  let names = [];
+  try { names = await fs.readdir(KV_DIR); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  return names.filter((n) => n.endsWith('.json')).map((n) => decodeURIComponent(n.slice(0, -5))).filter((k) => k.startsWith(prefix));
+}
+
 async function handleApi(req, res, url) {
   const { pathname } = url;
   const m = req.method;
 
+  if (pathname === '/api/kv') {
+    if (m === 'GET') return send(res, 200, { keys: await kvKeys(url.searchParams.get('prefix') || '') });
+    if (m === 'DELETE') {
+      const pre = url.searchParams.get('prefix') || '';
+      if (!pre) throw new HttpError(400, 'Липсва prefix');
+      const keys = await kvKeys(pre); await Promise.all(keys.map(kvDel));
+      return send(res, 200, { deleted: keys.length });
+    }
+  }
+  const kvm = pathname.match(/^\/api\/kv\/(.+)$/);
+  if (kvm) {
+    const k = decodeURIComponent(kvm[1]);
+    if (!validKey(k)) throw new HttpError(400, 'Невалиден ключ');
+    if (m === 'GET') return send(res, 200, { v: await kvGet(k) });
+    if (m === 'PUT') { const b = await readJson(req); await kvSet(k, b.v ?? null); return send(res, 200, { ok: true }); }
+    if (m === 'DELETE') { await kvDel(k); return send(res, 200, { ok: true }); }
+  }
   if (m === 'GET' && pathname === '/api/stores') {
     return send(res, 200, (await loadStores()).map(publicStore));
   }

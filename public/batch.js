@@ -24,7 +24,16 @@ const bIc = (n, s = 18) => `<svg class="bic" width="${s}" height="${s}" viewBox=
 const bModal = (html, wide) => { const m = openModal(html, wide); m.classList.add('bsm'); return m; };
 const buid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
 
-const bdb = (() => {
+// Batches live on the server (data/kv), so every user and device sees the same ones.
+const bkv = (k) => '/api/kv/' + encodeURIComponent(k);
+const bdb = {
+  get: async (k) => (await api(bkv(k))).v ?? undefined,
+  set: (k, v) => api(bkv(k), { method: 'PUT', body: { v } }),
+  del: (k) => api(bkv(k), { method: 'DELETE' }),
+  delPrefix: (pre) => api('/api/kv?prefix=' + encodeURIComponent(pre), { method: 'DELETE' }),
+};
+// Older versions kept batches in this browser's IndexedDB. Used only to move them to the server.
+const bLocal = (() => {
   let p;
   const open = () => (p ||= new Promise((res, rej) => {
     const r = indexedDB.open('msm-batch', 1);
@@ -38,17 +47,80 @@ const bdb = (() => {
   return {
     get: (k) => tx('readonly', (s) => s.get(k)),
     set: (k, v) => tx('readwrite', (s) => s.put(v, k)),
-    del: (k) => tx('readwrite', (s) => s.delete(k)),
-    delPrefix: (pre) => tx('readwrite', (s) => s.delete(IDBKeyRange.bound(pre, pre + '￿'))),
+    keys: () => tx('readonly', (s) => s.getAllKeys()),
   };
 })();
+// Batches in this browser that are not on the server yet (never moved).
+async function bLocalPending() {
+  try {
+    if (!window.indexedDB || await bLocal.get('movedToServer')) return [];
+    const local = (await bLocal.get('batches')) || [];
+    const onServer = new Set(BT.idx.map((c) => c.id));
+    return local.filter((c) => !onServer.has(c.id));
+  } catch { return []; }
+}
+// Keys of the given batches in this browser, plus templates/overlays.
+async function bLocalItems(ids) {
+  const keys = (await bLocal.keys()).filter((k) => typeof k === 'string');
+  const mine = (k) => { const m = /^(?:batch|img|pay):([^:]+)/.exec(k); return m && ids.has(m[1]); };
+  const items = {};
+  for (const k of keys.filter((k) => mine(k) || ['templates', 'overlays', 'overlayDef'].includes(k))) items[k] = await bLocal.get(k);
+  items.batches = ((await bLocal.get('batches')) || []).filter((c) => ids.has(c.id));
+  return items;
+}
+// Writes items (from this browser or from a file) to the server; skips batches already there.
+async function bImportItems(items, btn) {
+  BT.idx = (await bdb.get('batches')) || []; // fresh list: someone else may have added batches meanwhile
+  const add = (items.batches || []).filter((c) => !BT.idx.some((x) => x.id === c.id));
+  const ids = new Set(add.map((c) => c.id));
+  const todo = Object.keys(items).filter((k) => { const m = /^(?:batch|img|pay):([^:]+)/.exec(k); return m && ids.has(m[1]); });
+  let n = 0;
+  for (const k of todo) { await bdb.set(k, items[k]); if (btn) btn.textContent = `Пренасям… ${++n} от ${todo.length}`; }
+  BT.idx = [...BT.idx, ...add];
+  await bdb.set('batches', BT.idx);
+  // Templates and overlays: take these only if the server has none yet.
+  for (const k of ['templates', 'overlays', 'overlayDef']) if (items[k] != null && (await bdb.get(k)) == null) await bdb.set(k, items[k]);
+  BT.tpls = (await bdb.get('templates')) || BT.tpls;
+  return add.length;
+}
+async function bExportLocal() {
+  const ids = new Set(((await bLocal.get('batches')) || []).map((c) => c.id));
+  const items = await bLocalItems(ids);
+  const blob = new Blob([JSON.stringify({ app: 'msm-batches', v: 1, exportedAt: new Date().toISOString(), items })], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `zarezhdaniya-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+async function bImportFile() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    try {
+      const j = JSON.parse(await f.text());
+      if (j.app !== 'msm-batches' || !j.items) throw new Error('това не е файл със зареждания');
+      const n = await bImportItems(j.items);
+      toast(n ? `Добавени зареждания: ${n}` : 'Всички зареждания от файла вече са тук', 4000);
+    } catch (e) { toast('Файлът не се зареди: ' + e.message, 6000); }
+    renderBatch();
+  };
+  inp.click();
+}
+async function bMoveLocal(btn) {
+  btn.disabled = true;
+  try {
+    const pending = new Set((await bLocalPending()).map((c) => c.id));
+    const n = await bImportItems(await bLocalItems(pending), btn);
+    await bLocal.set('movedToServer', Date.now());
+    toast(`Пренесени зареждания: ${n}`, 4000);
+  } catch (e) { toast('Пренасянето спря: ' + e.message + '. Натисни пак, продължава без дубликати.', 7000); }
+  renderBatch();
+}
 
 async function bLoad() {
   if (BT.tpls) return;
   try {
     BT.idx = (await bdb.get('batches')) || [];
     BT.tpls = (await bdb.get('templates')) || [{ ...BTPL_DEFAULT }];
-  } catch (e) { BT.idx = []; BT.tpls = [{ ...BTPL_DEFAULT }]; toast('Локалното хранилище не работи: ' + e.message, 6000); return; }
+  } catch (e) { BT.idx = []; BT.tpls = [{ ...BTPL_DEFAULT }]; toast('Зарежданията не се заредиха от сървъра: ' + e.message, 6000); return; }
   bPurgeTrash();
 }
 // ---------- кошче: изтритото се пази 14 дни ----------
@@ -102,13 +174,22 @@ async function renderBatch() {
 
 // ---------- списък със зареждания ----------
 function bList(el) {
-  el.innerHTML = `<div class="bs-hero"><div><h1>Ново зареждане</h1><p>Подготви цяло зареждане наведнъж — от изрязани снимки до качване във всички магазини.</p></div><div class="bs-acts"><button class="btn" id="bTrash">${bIc('trash')}Кошче${BT.idx.filter((c) => c.trashedAt).length ? ` (${BT.idx.filter((c) => c.trashedAt).length})` : ''}</button><button class="btn" id="bTpls">${bIc('sliders')}Шаблони за снимки</button><button class="btn" id="bOvl">${bIc('layers')}Overlay шаблони</button><button class="btn primary" id="bNewColl">${bIc('plus')}Добави ново зареждане</button></div></div>
+  el.innerHTML = `<div class="bs-hero"><div><h1>Ново зареждане</h1><p>Подготви цяло зареждане наведнъж — от изрязани снимки до качване във всички магазини.</p></div><div class="bs-acts"><button class="btn" id="bTrash">${bIc('trash')}Кошче${BT.idx.filter((c) => c.trashedAt).length ? ` (${BT.idx.filter((c) => c.trashedAt).length})` : ''}</button><button class="btn" id="bTpls">${bIc('sliders')}Шаблони за снимки</button><button class="btn" id="bOvl">${bIc('layers')}Overlay шаблони</button><button class="btn" id="bImpFile" title="Качва файл, свален от „Свали ги като файл“">${bIc('upload')}Качи зареждания от файл</button><button class="btn primary" id="bNewColl">${bIc('plus')}Добави ново зареждане</button></div></div>
     ${BT.idx.some((c) => !c.trashedAt) ? `<div class="bcards">${BT.idx.filter((c) => !c.trashedAt).map((c) => `<div class="card bcard" data-open="${esc(c.id)}">
       <div class="bc-top"><b>${esc(c.name)}</b><button class="btn sm danger icon" data-del="${esc(c.id)}" title="Премести в кошчето" aria-label="Изтрий">${bIc('trash', 16)}</button></div>
       <div class="muted small">${new Date(c.created).toLocaleDateString('bg-BG')}</div>
       <div class="bc-stats"><span><b>${c.products}</b> продукта</span><span><b>${c.confirmed || 0}/${c.assigned || 0}</b> снимки обработени</span><span><b>${c.ready || 0}/${c.products}</b> с информация</span><span><b>${c.uploaded || 0}</b> качени</span></div></div>`).join('')}</div>`
       : '<div class="card"><div class="empty"><b>Още няма зареждания</b><span>Натисни „Добави ново зареждане“, за да започнеш.</span></div></div>'}`;
+  bLocalPending().then((list) => {
+    if (!list.length || !el.isConnected) return;
+    const d = document.createElement('div'); d.className = 'card';
+    d.innerHTML = `<div class="empty"><b>В този браузър има ${list.length} ${list.length === 1 ? 'зареждане' : 'зареждания'} от старата версия</b><span>${list.map((c) => esc(c.name)).join(', ')}</span><div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center"><button class="btn primary" id="bMove">${bIc('upload')}Пренеси ги тук на сървъра</button><button class="btn" id="bExp">Свали ги като файл</button></div></div>`;
+    el.querySelector('.bs-hero').after(d);
+    $('#bMove', d).addEventListener('click', (e) => bMoveLocal(e.currentTarget));
+    $('#bExp', d).addEventListener('click', () => bExportLocal().catch((e) => toast('Не се свали: ' + e.message, 6000)));
+  });
   $('#bNewColl').addEventListener('click', bNewCollection);
+  $('#bImpFile').addEventListener('click', bImportFile);
   $('#bTpls').addEventListener('click', () => bTemplates());
   $('#bOvl').addEventListener('click', () => ovManage());
   $('#bTrash').addEventListener('click', bTrashModal);
