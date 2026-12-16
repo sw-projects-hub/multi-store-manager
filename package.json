@@ -5,7 +5,8 @@
   "type": "module",
   "description": "Локално приложение за управление на продукти в много Shopify магазини",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "check": "for f in server.js public/*.js; do node --check \"$f\" || exit 1; done && echo \"syntax OK\""
   },
   "engines": {
     "node": ">=18"
