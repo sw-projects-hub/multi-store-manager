@@ -24,7 +24,16 @@ const bIc = (n, s = 18) => `<svg class="bic" width="${s}" height="${s}" viewBox=
 const bModal = (html, wide) => { const m = openModal(html, wide); m.classList.add('bsm'); return m; };
 const buid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
 
-const bdb = (() => {
+// Batches live on the server (data/kv), so every user and device sees the same ones.
+const bkv = (k) => '/api/kv/' + encodeURIComponent(k);
+const bdb = {
+  get: async (k) => (await api(bkv(k))).v ?? undefined,
+  set: (k, v) => api(bkv(k), { method: 'PUT', body: { v } }),
+  del: (k) => api(bkv(k), { method: 'DELETE' }),
+  delPrefix: (pre) => api('/api/kv?prefix=' + encodeURIComponent(pre), { method: 'DELETE' }),
+};
+// Older versions kept batches in this browser's IndexedDB. Used only to move them to the server.
+const bLocal = (() => {
   let p;
   const open = () => (p ||= new Promise((res, rej) => {
     const r = indexedDB.open('msm-batch', 1);
@@ -38,17 +47,51 @@ const bdb = (() => {
   return {
     get: (k) => tx('readonly', (s) => s.get(k)),
     set: (k, v) => tx('readwrite', (s) => s.put(v, k)),
-    del: (k) => tx('readwrite', (s) => s.delete(k)),
-    delPrefix: (pre) => tx('readwrite', (s) => s.delete(IDBKeyRange.bound(pre, pre + '￿'))),
+    keys: () => tx('readonly', (s) => s.getAllKeys()),
   };
 })();
+// Batches in this browser that are not on the server yet (never moved).
+async function bLocalPending() {
+  try {
+    if (!window.indexedDB || await bLocal.get('movedToServer')) return [];
+    const local = (await bLocal.get('batches')) || [];
+    const onServer = new Set(BT.idx.map((c) => c.id));
+    return local.filter((c) => !onServer.has(c.id));
+  } catch { return []; }
+}
+async function bMoveLocal(btn) {
+  btn.disabled = true;
+  try {
+    const keys = (await bLocal.keys()).filter((k) => typeof k === 'string' && k !== 'movedToServer');
+    const pending = new Set((await bLocalPending()).map((c) => c.id));
+    const mine = (k) => { const m = /^(?:batch|img|pay):([^:]+)/.exec(k); return m && pending.has(m[1]); };
+    const todo = keys.filter(mine);
+    let n = 0;
+    for (const k of todo) {
+      await bdb.set(k, await bLocal.get(k));
+      btn.textContent = `Пренасям… ${++n} от ${todo.length}`;
+    }
+    const local = (await bLocal.get('batches')) || [];
+    BT.idx = [...BT.idx, ...local.filter((c) => pending.has(c.id))];
+    await bdb.set('batches', BT.idx);
+    // Templates and overlays: take the browser's only if the server has none yet.
+    for (const k of ['templates', 'overlays', 'overlayDef']) {
+      const v = await bLocal.get(k);
+      if (v != null && (await bdb.get(k)) == null) await bdb.set(k, v);
+    }
+    BT.tpls = (await bdb.get('templates')) || BT.tpls;
+    await bLocal.set('movedToServer', Date.now());
+    toast(`Пренесени зареждания: ${pending.size}`, 4000);
+  } catch (e) { toast('Пренасянето спря: ' + e.message + '. Натисни пак, продължава отначало без дубликати.', 7000); }
+  renderBatch();
+}
 
 async function bLoad() {
   if (BT.tpls) return;
   try {
     BT.idx = (await bdb.get('batches')) || [];
     BT.tpls = (await bdb.get('templates')) || [{ ...BTPL_DEFAULT }];
-  } catch (e) { BT.idx = []; BT.tpls = [{ ...BTPL_DEFAULT }]; toast('Локалното хранилище не работи: ' + e.message, 6000); return; }
+  } catch (e) { BT.idx = []; BT.tpls = [{ ...BTPL_DEFAULT }]; toast('Зарежданията не се заредиха от сървъра: ' + e.message, 6000); return; }
   bPurgeTrash();
 }
 // ---------- кошче: изтритото се пази 14 дни ----------
@@ -108,6 +151,13 @@ function bList(el) {
       <div class="muted small">${new Date(c.created).toLocaleDateString('bg-BG')}</div>
       <div class="bc-stats"><span><b>${c.products}</b> продукта</span><span><b>${c.confirmed || 0}/${c.assigned || 0}</b> снимки обработени</span><span><b>${c.ready || 0}/${c.products}</b> с информация</span><span><b>${c.uploaded || 0}</b> качени</span></div></div>`).join('')}</div>`
       : '<div class="card"><div class="empty"><b>Още няма зареждания</b><span>Натисни „Добави ново зареждане“, за да започнеш.</span></div></div>'}`;
+  bLocalPending().then((list) => {
+    if (!list.length || !el.isConnected) return;
+    const d = document.createElement('div'); d.className = 'card';
+    d.innerHTML = `<div class="empty"><b>В този браузър има ${list.length} ${list.length === 1 ? 'зареждане' : 'зареждания'} от старата версия</b><span>${list.map((c) => esc(c.name)).join(', ')}</span><button class="btn primary" id="bMove">${bIc('upload')}Пренеси ги на сървъра</button></div>`;
+    el.querySelector('.bs-hero').after(d);
+    $('#bMove', d).addEventListener('click', (e) => bMoveLocal(e.currentTarget));
+  });
   $('#bNewColl').addEventListener('click', bNewCollection);
   $('#bTpls').addEventListener('click', () => bTemplates());
   $('#bOvl').addEventListener('click', () => ovManage());
